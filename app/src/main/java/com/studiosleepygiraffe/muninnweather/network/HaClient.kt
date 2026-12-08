@@ -41,7 +41,8 @@ class HaClient {
                 WeatherPacket(
                     timestampMillis = System.currentTimeMillis(),
                     temperature = temperature,
-                    unit = unit
+                    unit = unit,
+                    conditionCode = 200 // Use the thunderstorm icon to identify Home Assistant readings.
                 )
             }
         }
