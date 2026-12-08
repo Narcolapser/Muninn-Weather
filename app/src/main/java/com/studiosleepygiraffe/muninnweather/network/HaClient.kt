@@ -7,6 +7,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 
 class HaClient {
     private val client = OkHttpClient()
@@ -25,13 +28,19 @@ class HaClient {
                 val body = response.body?.string() ?: return@withContext null
                 val json = JSONObject(body)
                 val state = json.optString("state", "").trim()
-                if (state.isBlank()) return@withContext null
+                val temperature = state.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@withContext null
+                val updated = try {
+                    OffsetDateTime.parse(json.optString("last_updated")).toInstant()
+                } catch (_: DateTimeParseException) {
+                    return@withContext null
+                }
+                if (updated.isBefore(Instant.now().minusSeconds(60L * 60))) return@withContext null
                 val attributes = json.optJSONObject("attributes")
                 val unit = attributes?.optString("unit_of_measurement", "") ?: ""
 
                 WeatherPacket(
                     timestampMillis = System.currentTimeMillis(),
-                    temperature = state.toDoubleOrNull() ?: return@withContext null,
+                    temperature = temperature,
                     unit = unit
                 )
             }

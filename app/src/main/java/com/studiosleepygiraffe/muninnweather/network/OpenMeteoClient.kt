@@ -35,7 +35,7 @@ class OpenMeteoClient {
                 val weatherCode = current.optInt("weather_code", 0)
                 WeatherPacket(
                     timestampMillis = System.currentTimeMillis(),
-                    temperature = current.optDouble("temperature_2m"),
+                    temperature = current.optDouble("temperature_2m").takeIf { it.isFinite() } ?: return@withContext null,
                     unit = currentUnits?.optString("temperature_2m", "°F") ?: "°F",
                     source = WeatherSource.WEATHER_API,
                     condition = describeWeatherCode(weatherCode),

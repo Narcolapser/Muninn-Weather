@@ -12,6 +12,8 @@ import com.studiosleepygiraffe.muninnweather.network.HaClient
 import com.studiosleepygiraffe.muninnweather.network.LocationNameResolver
 import com.studiosleepygiraffe.muninnweather.network.OpenMeteoClient
 import org.json.JSONObject
+import org.json.JSONException
+import java.io.IOException
 
 class WeatherWorker(
     appContext: Context,
@@ -35,15 +37,16 @@ class WeatherWorker(
         entityId: String
     ): WeatherPacket? {
         val homeLocale = storage.getHomeLocale()
+        suspend fun homePacket() = fetchOrNull { HaClient().fetchPacket(config, entityId) }
         if (homeLocale == null) {
-            return HaClient().fetchPacket(config, entityId)
+            homePacket()?.let { return it }
         }
 
         val locationProvider = CoarseLocationProvider(applicationContext)
         val currentLocation = locationProvider.getCurrentLocation()
         val stableLocation = currentLocation ?: storage.getCurrentLocale()?.toLocation()
 
-        if (currentLocation != null && !isOutsideHomeLocale(currentLocation, homeLocale)) {
+        if (homeLocale != null && currentLocation != null && !isOutsideHomeLocale(currentLocation, homeLocale)) {
             storage.saveCurrentLocale(
                 WeatherStorage.CurrentLocale(
                     name = homeLocale.name,
@@ -54,14 +57,14 @@ class WeatherWorker(
             )
         }
 
-        if (stableLocation != null && isOutsideHomeLocale(stableLocation, homeLocale)) {
+        if (stableLocation != null && (homeLocale == null || isOutsideHomeLocale(stableLocation, homeLocale))) {
             val meteoClient = OpenMeteoClient()
             val cachedLocale = storage.getCurrentLocale()
             val cachedName = cachedLocale?.name?.takeUnless { it == WeatherStorage.CURRENT_LOCATION_PLACEHOLDER }
             val locationName = if (currentLocation == null && cachedName != null) {
                 cachedName
             } else {
-                LocationNameResolver(applicationContext).resolve(stableLocation.latitude, stableLocation.longitude)
+                fetchOrNull { LocationNameResolver(applicationContext).resolve(stableLocation.latitude, stableLocation.longitude) }
                     ?: cachedName
                     ?: WeatherStorage.CURRENT_LOCATION_PLACEHOLDER
             }
@@ -75,14 +78,25 @@ class WeatherWorker(
                     )
                 )
             }
-            val packet = meteoClient.fetchCurrent(stableLocation.latitude, stableLocation.longitude, locationName)
+            val packet = fetchOrNull { meteoClient.fetchCurrent(stableLocation.latitude, stableLocation.longitude, locationName) }
             if (locationName != WeatherStorage.CURRENT_LOCATION_PLACEHOLDER) {
                 storage.replaceCurrentLocationPacketNames(locationName)
             }
-            if (packet != null) return packet
+            return packet ?: if (homeLocale != null) homePacket() else null
         }
 
-        return HaClient().fetchPacket(config, entityId)
+        if (homeLocale == null) return null
+        return homePacket() ?: fetchOrNull {
+            OpenMeteoClient().fetchCurrent(homeLocale.latitude, homeLocale.longitude, homeLocale.name)
+        }
+    }
+
+    private suspend fun <T> fetchOrNull(fetch: suspend () -> T?): T? = try {
+        fetch()
+    } catch (_: IOException) {
+        null
+    } catch (_: JSONException) {
+        null
     }
 
     private fun WeatherStorage.CurrentLocale.toLocation(): Location =
